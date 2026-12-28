@@ -1,0 +1,13 @@
+# 默认忽略本地状态、日志、临时脚本与个人说明
+*
+
+# 仅纳入干净的开源项目文件
+!.gitignore
+!LICENSE
+!README.md
+!GoogleGPTGuard.exe
+!src/
+!src/*
+!.github/
+!.github/ISSUE_TEMPLATE/
+!.github/ISSUE_TEMPLATE/*
