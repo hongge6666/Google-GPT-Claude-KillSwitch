@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -43,6 +42,7 @@ namespace GoogleGPTGuard
         // Options & Log
         private CheckBox _chkAutoAI;
         private CheckBox _chkAutoBoot;
+        private ComboBox _cboClient;
         private ComboBox _cboCountry;
         private RichTextBox _logBox;
 
@@ -88,12 +88,14 @@ namespace GoogleGPTGuard
                 if (_startMinimized)
                 {
                     Hide();
-                    _trayIcon.ShowBalloonTip(2500, "台湾出口守护台", "已在右下角托盘静默运行，随时守护 AI 出口。", ToolTipIcon.Info);
+                    _trayIcon.ShowBalloonTip(2500, "AI 出口守护台", "已在右下角托盘静默运行，随时守护海外出口。", ToolTipIcon.Info);
                 }
-                AppendLog("[INFO] 守护台已就绪（目录: " + GuardCore.BaseDir + "）");
+                string clientLabel = GuardCore.GetClientDisplayName(_config.ProxyClientType);
+                AppendLog("[INFO] 守护台已就绪 | 当前代理软件: " + clientLabel +
+                    (string.IsNullOrWhiteSpace(_config.ProxyExePath) ? "（未指定路径，可点【自动探测】）" : (" | " + _config.ProxyExePath)));
                 if (_config.AutoStartProxyOnAIApp)
                 {
-                    AppendLog("[INFO] 智能联动已开启：检测到 Antigravity / Claude / ChatGPT / Codex / Gemini / GoogleDriveFS 启动时将自动拉起台湾代理");
+                    AppendLog("[INFO] 智能联动已开启：检测到 Antigravity / Claude / ChatGPT / Codex / Gemini / GoogleDriveFS 启动时将自动拉起代理");
                 }
                 await RunHealthCheckActionAsync(false);
             };
@@ -102,12 +104,13 @@ namespace GoogleGPTGuard
         private void InitializeUi()
         {
             Text = "Google / GPT / Claude 出口守护台";
-            Size = new Size(760, 640);
-            MinimumSize = new Size(700, 590);
+            Size = new Size(860, 680);
+            MinimumSize = new Size(800, 620);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = BgWindow;
             ForeColor = TextPrimary;
-            Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular);
+            Font = new Font("Microsoft YaHei UI", 9.2f, FontStyle.Regular);
+            AutoScaleMode = AutoScaleMode.Dpi;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
             TableLayoutPanel root = new TableLayoutPanel
@@ -120,8 +123,8 @@ namespace GoogleGPTGuard
             };
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));   // Header
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));   // Status cards
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 186));  // 8 Action buttons
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 76));   // Options strip (2 rows)
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 184));  // 8 Action buttons
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // Options strip (DPI-safe 2 rows)
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // Log area
             Controls.Add(root);
 
@@ -130,21 +133,21 @@ namespace GoogleGPTGuard
             Label lblTitle = new Label
             {
                 Text = "🛡  Google / GPT / Claude 出口守护台",
-                Font = new Font("Microsoft YaHei UI", 13.5f, FontStyle.Bold),
+                Font = new Font("Microsoft YaHei UI", 13f, FontStyle.Bold),
                 ForeColor = TextPrimary,
                 AutoSize = true,
                 Location = new Point(2, 4)
             };
             Label lblSub = new Label
             {
-                Text = "独立单文件版  |  Fail-Closed 内核防护 + 托盘静默守护",
+                Text = "开源单文件版  |  Fail-Closed 防火墙 + 多代理自动探测",
                 Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Regular),
                 ForeColor = TextMuted,
                 AutoSize = true,
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Location = new Point(400, 11)
+                Location = new Point(440, 11)
             };
-            header.Resize += (s, e) => { lblSub.Left = Math.Max(340, header.Width - lblSub.Width - 4); };
+            header.Resize += (s, e) => { lblSub.Left = Math.Max(360, header.Width - lblSub.Width - 4); };
             header.Controls.Add(lblTitle);
             header.Controls.Add(lblSub);
             root.Controls.Add(header, 0, 0);
@@ -192,12 +195,12 @@ namespace GoogleGPTGuard
             });
             _btnStopProxy.Click += async (s, e) => await ExecuteBusyAsync("优雅停止代理", async () =>
             {
-                await GuardCore.StopProxyAsync(AppendLog);
+                await GuardCore.StopProxyAsync(_config, AppendLog);
                 UpdateQuickStatus(false, GuardCore.IsCampusModeFlagPresent());
             });
             _btnCampusMode.Click += async (s, e) => await ExecuteBusyAsync("进入校园网认证模式", async () =>
             {
-                await GuardCore.EnterCampusModeAsync(AppendLog);
+                await GuardCore.EnterCampusModeAsync(_config, AppendLog);
                 UpdateQuickStatus(false, true);
             });
             _btnRestoreGuard.Click += async (s, e) => await ExecuteBusyAsync("恢复完整防护", async () =>
@@ -242,14 +245,37 @@ namespace GoogleGPTGuard
             btnGrid.Controls.Add(_btnRemoveAll, 1, 3);
             root.Controls.Add(btnGrid, 0, 2);
 
-            // 4. Smart Guard Options Strip
-            Panel optPanel = new Panel
+            // 4. Smart Guard Options Strip (DPI-safe TableLayoutPanel + FlowLayoutPanels)
+            TableLayoutPanel optPanel = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
+                AutoSize = true,
+                ColumnCount = 1,
+                RowCount = 2,
                 BackColor = BgCard,
                 Margin = new Padding(0, 0, 0, 8),
-                Padding = new Padding(10, 6, 10, 6)
+                Padding = new Padding(10, 8, 10, 8)
             };
+            optPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            optPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            FlowLayoutPanel row1 = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                WrapContents = true,
+                FlowDirection = FlowDirection.LeftToRight,
+                Margin = new Padding(0, 0, 0, 4)
+            };
+            FlowLayoutPanel row2 = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                WrapContents = true,
+                FlowDirection = FlowDirection.LeftToRight,
+                Margin = new Padding(0)
+            };
+
             _suppressCheckEvents = true;
             _chkAutoAI = new CheckBox
             {
@@ -257,7 +283,7 @@ namespace GoogleGPTGuard
                 Checked = _config.AutoStartProxyOnAIApp,
                 AutoSize = true,
                 ForeColor = TextPrimary,
-                Location = new Point(10, 9)
+                Margin = new Padding(2, 4, 24, 4)
             };
             _chkAutoBoot = new CheckBox
             {
@@ -265,14 +291,45 @@ namespace GoogleGPTGuard
                 Checked = _config.StartWithWindows,
                 AutoSize = true,
                 ForeColor = TextPrimary,
-                Location = new Point(310, 9)
+                Margin = new Padding(2, 4, 8, 4)
             };
-            Label lblCountry = new Label
+            row1.Controls.Add(_chkAutoAI);
+            row1.Controls.Add(_chkAutoBoot);
+
+            Label lblClient = new Label
             {
-                Text = "预期出口地区:",
+                Text = "代理软件:",
                 ForeColor = TextMuted,
                 AutoSize = true,
-                Location = new Point(12, 43)
+                Margin = new Padding(2, 7, 4, 4)
+            };
+            _cboClient = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = BgWindow,
+                ForeColor = TextPrimary,
+                Width = 148,
+                Margin = new Padding(0, 3, 6, 3)
+            };
+            foreach (string t in GuardCore.SupportedClientTypes)
+            {
+                _cboClient.Items.Add(GuardCore.GetClientDisplayName(t));
+            }
+            SelectClientInCombo(_config.ProxyClientType);
+
+            Button btnDetect = CreateMiniButton("🔍 自动探测", 100);
+            btnDetect.Click += (s, e) => RunAutoDetectClients();
+
+            Button btnPickExe = CreateMiniButton("⚙ 选择程序", 100);
+            btnPickExe.Click += (s, e) => PickProxyExecutable();
+
+            Label lblCountry = new Label
+            {
+                Text = "预期出口:",
+                ForeColor = TextMuted,
+                AutoSize = true,
+                Margin = new Padding(14, 7, 4, 4)
             };
             _cboCountry = new ComboBox
             {
@@ -280,31 +337,20 @@ namespace GoogleGPTGuard
                 FlatStyle = FlatStyle.Flat,
                 BackColor = BgWindow,
                 ForeColor = TextPrimary,
-                Width = 175,
-                Location = new Point(104, 39)
+                Width = 152,
+                Margin = new Padding(0, 3, 2, 3)
             };
             foreach (string item in CountryPresets) _cboCountry.Items.Add(item);
             SelectCountryInCombo(_config.ExpectedCountry);
-            _suppressCheckEvents = false;
 
-            _cboCountry.SelectedIndexChanged += (s, e) =>
-            {
-                if (_suppressCheckEvents) return;
-                ApplySelectedCountry(_cboCountry.Text);
-            };
-            _cboCountry.Leave += (s, e) =>
-            {
-                if (_suppressCheckEvents) return;
-                ApplySelectedCountry(_cboCountry.Text);
-            };
-            _cboCountry.KeyDown += (s, e) =>
-            {
-                if (e.KeyCode == Keys.Enter)
-                {
-                    e.SuppressKeyPress = true;
-                    ApplySelectedCountry(_cboCountry.Text);
-                }
-            };
+            row2.Controls.Add(lblClient);
+            row2.Controls.Add(_cboClient);
+            row2.Controls.Add(btnDetect);
+            row2.Controls.Add(btnPickExe);
+            row2.Controls.Add(lblCountry);
+            row2.Controls.Add(_cboCountry);
+
+            _suppressCheckEvents = false;
 
             _chkAutoAI.CheckedChanged += (s, e) =>
             {
@@ -330,63 +376,76 @@ namespace GoogleGPTGuard
                     _suppressCheckEvents = false;
                 }
             };
+            _cboClient.SelectedIndexChanged += (s, e) =>
+            {
+                if (_suppressCheckEvents) return;
+                int idx = _cboClient.SelectedIndex;
+                if (idx < 0 || idx >= GuardCore.SupportedClientTypes.Length) return;
+                string selectedType = GuardCore.SupportedClientTypes[idx];
+                _config.ProxyClientType = selectedType;
 
-            Button btnSetPath = new Button
-            {
-                Text = "⚙ 设置 v2rayN 路径",
-                FlatStyle = FlatStyle.Flat,
-                BackColor = BgButton,
-                ForeColor = TextPrimary,
-                Size = new Size(146, 26),
-                Cursor = Cursors.Hand,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Location = new Point(550, 38)
-            };
-            btnSetPath.FlatAppearance.BorderSize = 0;
-            btnSetPath.Click += (s, e) =>
-            {
-                using (OpenFileDialog ofd = new OpenFileDialog())
+                List<ProxyClientInfo> detected = GuardCore.DetectInstalledProxyClients();
+                ProxyClientInfo matched = null;
+                foreach (ProxyClientInfo info in detected)
                 {
-                    ofd.Title = "选择 v2rayN.exe";
-                    ofd.Filter = "v2rayN (v2rayN.exe)|v2rayN.exe|可执行文件 (*.exe)|*.exe";
-                    if (File.Exists(_config.V2rayNPath))
-                        ofd.InitialDirectory = Path.GetDirectoryName(_config.V2rayNPath);
-                    if (ofd.ShowDialog(this) == DialogResult.OK)
-                    {
-                        _config.V2rayNPath = ofd.FileName;
-                        GuardCore.SaveConfig(_config);
-                        AppendLog("[PASS] 已更新 v2rayN 路径: " + _config.V2rayNPath);
-                    }
+                    if (info.ClientType == selectedType) { matched = info; break; }
+                }
+                if (matched != null)
+                {
+                    _config.ProxyExePath = matched.ExePath;
+                    AppendLog("[PASS] 已切换代理软件为 [" + matched.DisplayName + "]，并自动定位: " + matched.ExePath);
+                }
+                else
+                {
+                    AppendLog("[INFO] 已切换代理软件为 [" + GuardCore.GetClientDisplayName(selectedType) + "]（如未自动找到，请点击【选择程序】手动指定）");
+                }
+                GuardCore.SaveConfig(_config);
+            };
+            _cboCountry.SelectedIndexChanged += (s, e) =>
+            {
+                if (_suppressCheckEvents) return;
+                ApplySelectedCountry(_cboCountry.Text);
+            };
+            _cboCountry.Leave += (s, e) =>
+            {
+                if (_suppressCheckEvents) return;
+                ApplySelectedCountry(_cboCountry.Text);
+            };
+            _cboCountry.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Enter)
+                {
+                    e.SuppressKeyPress = true;
+                    ApplySelectedCountry(_cboCountry.Text);
                 }
             };
-            optPanel.Resize += (s, e) => { btnSetPath.Left = optPanel.Width - btnSetPath.Width - 10; };
-            optPanel.Controls.Add(_chkAutoAI);
-            optPanel.Controls.Add(_chkAutoBoot);
-            optPanel.Controls.Add(lblCountry);
-            optPanel.Controls.Add(_cboCountry);
-            optPanel.Controls.Add(btnSetPath);
+
+            optPanel.Controls.Add(row1, 0, 0);
+            optPanel.Controls.Add(row2, 0, 1);
             root.Controls.Add(optPanel, 0, 3);
 
             // 5. Log Area
             Panel logWrap = new Panel { Dock = DockStyle.Fill };
-            Panel logHeader = new Panel { Dock = DockStyle.Top, Height = 26 };
+            Panel logHeader = new Panel { Dock = DockStyle.Top, Height = 30 };
             Label lblLog = new Label
             {
                 Text = "实时执行日志",
                 ForeColor = TextMuted,
                 Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold),
                 AutoSize = true,
-                Location = new Point(0, 5)
+                Location = new Point(0, 6)
             };
             Button btnCopy = new Button
             {
-                Text = "复制",
+                Text = "复制日志",
                 FlatStyle = FlatStyle.Flat,
                 BackColor = BgCard,
                 ForeColor = TextMuted,
-                Size = new Size(52, 22),
+                AutoSize = false,
+                Size = new Size(78, 24),
+                Cursor = Cursors.Hand,
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Location = new Point(604, 1)
+                Location = new Point(660, 2)
             };
             btnCopy.FlatAppearance.BorderSize = 0;
             btnCopy.Click += (s, e) =>
@@ -402,9 +461,11 @@ namespace GoogleGPTGuard
                 FlatStyle = FlatStyle.Flat,
                 BackColor = BgCard,
                 ForeColor = TextMuted,
-                Size = new Size(52, 22),
+                AutoSize = false,
+                Size = new Size(58, 24),
+                Cursor = Cursors.Hand,
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Location = new Point(662, 1)
+                Location = new Point(744, 2)
             };
             btnClear.FlatAppearance.BorderSize = 0;
             btnClear.Click += (s, e) => { _logBox.Clear(); };
@@ -424,7 +485,7 @@ namespace GoogleGPTGuard
                 BackColor = BgLog,
                 ForeColor = TextPrimary,
                 BorderStyle = BorderStyle.None,
-                Font = new Font("Consolas", 9.2f, FontStyle.Regular),
+                Font = new Font("Consolas", 9.1f, FontStyle.Regular),
                 ScrollBars = RichTextBoxScrollBars.Vertical
             };
             logWrap.Controls.Add(_logBox);
@@ -438,16 +499,90 @@ namespace GoogleGPTGuard
                 {
                     e.Cancel = true;
                     Hide();
-                    _trayIcon.ShowBalloonTip(1800, "台湾出口守护台", "已缩进右下角托盘继续静默守护，右键图标可彻底退出。", ToolTipIcon.Info);
+                    _trayIcon.ShowBalloonTip(1800, "AI 出口守护台", "已缩进右下角托盘继续静默守护，右键图标可彻底退出。", ToolTipIcon.Info);
                 }
             };
             Resize += (s, e) =>
             {
-                if (WindowState == FormWindowState.Minimized)
-                {
-                    Hide();
-                }
+                if (WindowState == FormWindowState.Minimized) Hide();
             };
+        }
+
+        private Button CreateMiniButton(string text, int minWidth)
+        {
+            Button btn = new Button
+            {
+                Text = text,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = BgButton,
+                ForeColor = TextPrimary,
+                AutoSize = true,
+                MinimumSize = new Size(minWidth, 26),
+                Padding = new Padding(6, 1, 6, 1),
+                Margin = new Padding(0, 2, 6, 2),
+                Cursor = Cursors.Hand
+            };
+            btn.FlatAppearance.BorderSize = 0;
+            return btn;
+        }
+
+        private void RunAutoDetectClients()
+        {
+            AppendLog("────────── 自动探测本机 VPN / 代理软件 ──────────");
+            List<ProxyClientInfo> found = GuardCore.DetectInstalledProxyClients();
+            if (found.Count == 0)
+            {
+                AppendLog("[WARN] 未在运行进程或常见安装目录中探测到代理软件，请点击【选择程序】手动指定 exe 路径");
+                return;
+            }
+            for (int i = 0; i < found.Count; i++)
+            {
+                ProxyClientInfo info = found[i];
+                AppendLog("[PASS] #" + (i + 1) + " [" + info.DisplayName + "] (" + info.Source + "): " + info.ExePath);
+            }
+            ProxyClientInfo chosen = found[0];
+            _config.ProxyClientType = chosen.ClientType;
+            _config.ProxyExePath = chosen.ExePath;
+            GuardCore.SaveConfig(_config);
+            _suppressCheckEvents = true;
+            SelectClientInCombo(chosen.ClientType);
+            _suppressCheckEvents = false;
+            AppendLog("[INFO] 已自动选用: " + chosen.DisplayName + (found.Count > 1 ? "（如需改用其他项，可在下拉框切换或点【选择程序】）" : ""));
+        }
+
+        private void PickProxyExecutable()
+        {
+            using (OpenFileDialog ofd = new OpenFileDialog())
+            {
+                ofd.Title = "选择 VPN / 代理客户端主程序 (.exe)";
+                ofd.Filter = "代理客户端 (*.exe)|*.exe";
+                if (!string.IsNullOrWhiteSpace(_config.ProxyExePath) && File.Exists(_config.ProxyExePath))
+                    ofd.InitialDirectory = Path.GetDirectoryName(_config.ProxyExePath);
+                if (ofd.ShowDialog(this) == DialogResult.OK)
+                {
+                    string inferred = GuardCore.InferClientTypeFromPath(ofd.FileName);
+                    _config.ProxyClientType = inferred;
+                    _config.ProxyExePath = ofd.FileName;
+                    GuardCore.SaveConfig(_config);
+                    _suppressCheckEvents = true;
+                    SelectClientInCombo(inferred);
+                    _suppressCheckEvents = false;
+                    AppendLog("[PASS] 已手动指定代理软件 [" + GuardCore.GetClientDisplayName(inferred) + "]: " + _config.ProxyExePath);
+                }
+            }
+        }
+
+        private void SelectClientInCombo(string clientType)
+        {
+            for (int i = 0; i < GuardCore.SupportedClientTypes.Length; i++)
+            {
+                if (string.Equals(GuardCore.SupportedClientTypes[i], clientType, StringComparison.OrdinalIgnoreCase))
+                {
+                    _cboClient.SelectedIndex = i;
+                    return;
+                }
+            }
+            _cboClient.SelectedIndex = 0;
         }
 
         private Label CreateStatusCard(TableLayoutPanel parent, int col, string title, string value)
@@ -471,9 +606,9 @@ namespace GoogleGPTGuard
             {
                 Text = value,
                 ForeColor = TextPrimary,
-                Font = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold),
+                Font = new Font("Microsoft YaHei UI", 10.2f, FontStyle.Bold),
                 AutoSize = false,
-                Size = new Size(155, 28),
+                Size = new Size(175, 28),
                 Location = new Point(10, 31)
             };
             card.Resize += (s, e) => { lblVal.Width = Math.Max(100, card.Width - 20); };
@@ -514,12 +649,12 @@ namespace GoogleGPTGuard
             }));
             menu.Items.Add("■ 优雅停止代理", null, async (s, e) => await ExecuteBusyAsync("优雅停止代理", async () =>
             {
-                await GuardCore.StopProxyAsync(AppendLog);
+                await GuardCore.StopProxyAsync(_config, AppendLog);
                 UpdateQuickStatus(false, GuardCore.IsCampusModeFlagPresent());
             }));
             menu.Items.Add("🎓 校园网认证模式", null, async (s, e) => await ExecuteBusyAsync("进入校园网认证模式", async () =>
             {
-                await GuardCore.EnterCampusModeAsync(AppendLog);
+                await GuardCore.EnterCampusModeAsync(_config, AppendLog);
                 UpdateQuickStatus(false, true);
             }));
             menu.Items.Add("🔒 恢复完整防护", null, async (s, e) => await ExecuteBusyAsync("恢复完整防护", async () =>
@@ -557,7 +692,6 @@ namespace GoogleGPTGuard
 
         private void InitializeWatcher()
         {
-            // Seed currently running apps so opening the panel doesn't falsely trigger on existing processes
             foreach (string app in GuardCore.GetRunningWatchedAIApps())
             {
                 _lastSeenAIApps.Add(app);
@@ -588,12 +722,13 @@ namespace GoogleGPTGuard
                     AppendLog("[INFO] 检测到 " + newlyLaunched + " 启动，但当前处于校园网认证模式，已跳过自动拉起代理");
                     return;
                 }
-                if (GuardCore.IsV2rayNRunning() && GuardCore.IsSingBoxRunning()) return;
+                if (GuardCore.IsProxyRunning(_config) && GuardCore.IsProxyCoreRunning(_config)) return;
                 if ((DateTime.UtcNow - _lastAutoTriggerUtc).TotalSeconds < 20) return;
 
                 _lastAutoTriggerUtc = DateTime.UtcNow;
-                AppendLog("[INFO] 检测到 AI 软件启动 [" + newlyLaunched + "]，自动拉起台湾代理（防火墙全程锁死防抢跑）...");
-                _trayIcon.ShowBalloonTip(2500, "自动守护触发", "检测到 " + newlyLaunched + " 启动，正在自动拉起台湾代理...", ToolTipIcon.Info);
+                string clientName = GuardCore.GetClientDisplayName(_config.ProxyClientType);
+                AppendLog("[INFO] 检测到 AI 软件启动 [" + newlyLaunched + "]，自动拉起 " + clientName + "（防火墙全程锁死防抢跑）...");
+                _trayIcon.ShowBalloonTip(2500, "自动守护触发", "检测到 " + newlyLaunched + " 启动，正在自动拉起 " + clientName + "...", ToolTipIcon.Info);
 
                 await ExecuteBusyAsync("AI 联动自动启动代理", async () =>
                 {
@@ -716,7 +851,7 @@ namespace GoogleGPTGuard
                 _lblIpVal.ForeColor = ColorFail;
             }
 
-            _lblTunVal.Text = st.TunUp ? "Up（正常在线）" : "未上线";
+            _lblTunVal.Text = st.TunUp ? ("Up (" + (string.IsNullOrEmpty(st.TunName) ? "TUN" : st.TunName) + ")") : "未上线";
             _lblTunVal.ForeColor = st.TunUp ? ColorPass : ColorFail;
 
             if (st.RuleCount == 0)
@@ -810,7 +945,7 @@ namespace GoogleGPTGuard
             _singleMutex = new Mutex(true, @"Global\GoogleGPTGuard_SingleInstance_Mutex", out createdNew);
             if (!createdNew)
             {
-                MessageBox.Show("台湾出口守护台已经在运行中，请查看右下角系统托盘图标！", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("出口守护台已经在运行中，请查看右下角系统托盘图标！", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 

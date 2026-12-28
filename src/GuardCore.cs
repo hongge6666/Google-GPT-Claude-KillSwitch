@@ -13,18 +13,32 @@ namespace GoogleGPTGuard
 {
     public class GuardConfig
     {
-        public string V2rayNPath { get; set; }
+        public string ProxyClientType { get; set; }
+        public string ProxyExePath { get; set; }
+        public string V2rayNPath { get; set; } // Legacy compatibility
         public bool AutoStartProxyOnAIApp { get; set; }
         public bool StartWithWindows { get; set; }
         public string ExpectedCountry { get; set; }
 
         public GuardConfig()
         {
-            V2rayNPath = GuardCore.DetectDefaultV2rayNPath();
+            ProxyClientType = "v2rayN";
+            ProxyExePath = "";
+            V2rayNPath = "";
             AutoStartProxyOnAIApp = true;
             StartWithWindows = false;
             ExpectedCountry = "TW";
         }
+    }
+
+    public class ProxyClientInfo
+    {
+        public string ClientType { get; set; }
+        public string DisplayName { get; set; }
+        public string ExePath { get; set; }
+        public string[] ProcessNames { get; set; }
+        public string[] TunKeywords { get; set; }
+        public string Source { get; set; }
     }
 
     public class HealthStatus
@@ -34,6 +48,7 @@ namespace GoogleGPTGuard
         public string EgressCity { get; set; }
         public bool EgressMatched { get; set; }
         public bool TunUp { get; set; }
+        public string TunName { get; set; }
         public bool ProxyRunning { get; set; }
         public int RuleCount { get; set; }
         public int MissingCount { get; set; }
@@ -68,59 +83,242 @@ namespace GoogleGPTGuard
             "GoogleDriveFS"
         };
 
+        public static readonly string[] SupportedClientTypes = new[]
+        {
+            "v2rayN",
+            "ClashVerge",
+            "MihomoParty",
+            "ClashNyanpasu",
+            "FlClash",
+            "NekoBox",
+            "Custom"
+        };
+
         [DllImport("wininet.dll", SetLastError = true)]
         private static extern bool InternetSetOption(IntPtr hInternet, int dwOption, IntPtr lpBuffer, int dwBufferLength);
 
-        public static string DetectDefaultV2rayNPath()
+        public static string GetClientDisplayName(string clientType)
         {
-            try
+            switch (clientType)
             {
-                Process[] procs = Process.GetProcessesByName("v2rayN");
-                if (procs.Length > 0)
-                {
-                    string runningPath = procs[0].MainModule.FileName;
-                    if (!string.IsNullOrWhiteSpace(runningPath) && File.Exists(runningPath))
-                        return runningPath;
-                }
+                case "v2rayN": return "v2rayN";
+                case "ClashVerge": return "Clash Verge";
+                case "MihomoParty": return "Mihomo Party";
+                case "ClashNyanpasu": return "Clash Nyanpasu";
+                case "FlClash": return "FlClash / CFW";
+                case "NekoBox": return "NekoBox / Hiddify";
+                case "Custom": return "自定义程序";
+                default: return "v2rayN";
             }
-            catch { }
+        }
 
-            string[] candidates = new[]
+        public static ProxyClientInfo GetClientProfile(string clientType, string exePath)
+        {
+            string type = string.IsNullOrWhiteSpace(clientType) ? "v2rayN" : clientType;
+            string customMain = "";
+            if (!string.IsNullOrWhiteSpace(exePath))
             {
-                Path.Combine(BaseDir, "v2rayN.exe"),
-                Path.Combine(BaseDir, @"v2rayN\v2rayN.exe")
-            };
-            foreach (string c in candidates)
-            {
-                try
-                {
-                    if (File.Exists(c)) return c;
-                }
-                catch { }
+                try { customMain = Path.GetFileNameWithoutExtension(exePath); } catch { }
             }
-            return "";
+
+            switch (type)
+            {
+                case "ClashVerge":
+                    return new ProxyClientInfo
+                    {
+                        ClientType = "ClashVerge",
+                        DisplayName = "Clash Verge",
+                        ExePath = exePath ?? "",
+                        ProcessNames = new[] { "clash-verge", "verge-mihomo", "mihomo", "clash-meta" },
+                        TunKeywords = new[] { "Meta", "Mihomo", "Clash", "wintun" }
+                    };
+                case "MihomoParty":
+                    return new ProxyClientInfo
+                    {
+                        ClientType = "MihomoParty",
+                        DisplayName = "Mihomo Party",
+                        ExePath = exePath ?? "",
+                        ProcessNames = new[] { "mihomo-party", "mihomo", "clash-meta" },
+                        TunKeywords = new[] { "Mihomo", "Meta", "wintun" }
+                    };
+                case "ClashNyanpasu":
+                    return new ProxyClientInfo
+                    {
+                        ClientType = "ClashNyanpasu",
+                        DisplayName = "Clash Nyanpasu",
+                        ExePath = exePath ?? "",
+                        ProcessNames = new[] { "clash-nyanpasu", "mihomo", "clash-meta", "clash-rs" },
+                        TunKeywords = new[] { "Meta", "Mihomo", "Clash", "wintun" }
+                    };
+                case "FlClash":
+                    return new ProxyClientInfo
+                    {
+                        ClientType = "FlClash",
+                        DisplayName = "FlClash / CFW",
+                        ExePath = exePath ?? "",
+                        ProcessNames = new[] { "FlClash", "Clash for Windows", "clash-win64", "mihomo" },
+                        TunKeywords = new[] { "FlClash", "Clash", "Meta", "wintun" }
+                    };
+                case "NekoBox":
+                    return new ProxyClientInfo
+                    {
+                        ClientType = "NekoBox",
+                        DisplayName = "NekoBox / Hiddify",
+                        ExePath = exePath ?? "",
+                        ProcessNames = new[] { "nekobox", "nekoray", "nekobox_core", "Hiddify", "HiddifyCli", "sing-box" },
+                        TunKeywords = new[] { "nekoray", "singbox_tun", "Hiddify", "wintun" }
+                    };
+                case "Custom":
+                    List<string> procs = new List<string>();
+                    if (!string.IsNullOrWhiteSpace(customMain)) procs.Add(customMain);
+                    foreach (string fallback in new[] { "xray", "sing-box", "mihomo", "clash-meta", "verge-mihomo" })
+                    {
+                        if (!procs.Contains(fallback)) procs.Add(fallback);
+                    }
+                    return new ProxyClientInfo
+                    {
+                        ClientType = "Custom",
+                        DisplayName = "自定义程序",
+                        ExePath = exePath ?? "",
+                        ProcessNames = procs.ToArray(),
+                        TunKeywords = new[] { "singbox_tun", "Meta", "Mihomo", "Clash", "FlClash", "Hiddify", "nekoray", "wintun", "WireGuard", "Tailscale" }
+                    };
+                default:
+                    return new ProxyClientInfo
+                    {
+                        ClientType = "v2rayN",
+                        DisplayName = "v2rayN",
+                        ExePath = exePath ?? "",
+                        ProcessNames = new[] { "v2rayN", "xray", "sing-box" },
+                        TunKeywords = new[] { "singbox_tun", "wintun" }
+                    };
+            }
+        }
+
+        public static string InferClientTypeFromPath(string exePath)
+        {
+            if (string.IsNullOrWhiteSpace(exePath)) return "Custom";
+            string file = Path.GetFileName(exePath).ToLowerInvariant();
+            if (file == "v2rayn.exe") return "v2rayN";
+            if (file == "clash-verge.exe") return "ClashVerge";
+            if (file == "mihomo-party.exe") return "MihomoParty";
+            if (file == "clash-nyanpasu.exe") return "ClashNyanpasu";
+            if (file == "flclash.exe" || file == "clash for windows.exe") return "FlClash";
+            if (file == "nekobox.exe" || file == "nekoray.exe" || file == "hiddify.exe") return "NekoBox";
+            return "Custom";
+        }
+
+        public static List<ProxyClientInfo> DetectInstalledProxyClients()
+        {
+            List<ProxyClientInfo> results = new List<ProxyClientInfo>();
+            HashSet<string> seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            // 1. Detect currently running known GUI clients first
+            string[] guiTypes = new[] { "v2rayN", "ClashVerge", "MihomoParty", "ClashNyanpasu", "FlClash", "NekoBox" };
+            foreach (string t in guiTypes)
+            {
+                ProxyClientInfo profile = GetClientProfile(t, "");
+                foreach (string procName in profile.ProcessNames)
+                {
+                    if (procName == "xray" || procName == "sing-box" || procName == "mihomo" || procName == "clash-meta" || procName == "verge-mihomo" || procName == "clash-rs" || procName == "nekobox_core" || procName == "HiddifyCli" || procName == "clash-win64")
+                        continue;
+                    try
+                    {
+                        Process[] procs = Process.GetProcessesByName(procName);
+                        if (procs.Length > 0)
+                        {
+                            string path = procs[0].MainModule.FileName;
+                            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path) && seenPaths.Add(path))
+                            {
+                                ProxyClientInfo found = GetClientProfile(t, path);
+                                found.Source = "运行中";
+                                results.Add(found);
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            // 2. Scan common installation directories
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string programs = Path.Combine(local, "Programs");
+
+            string[] roots = new[] { BaseDir, pf, pf86, programs, local };
+            string[][] knownRelPaths = new[]
+            {
+                new[] { "v2rayN", @"v2rayN.exe" },
+                new[] { "v2rayN", @"v2rayN\v2rayN.exe" },
+                new[] { "v2rayN", @"v2rayN-windows-64\v2rayN.exe" },
+                new[] { "ClashVerge", @"Clash Verge\clash-verge.exe" },
+                new[] { "ClashVerge", @"clash-verge\clash-verge.exe" },
+                new[] { "MihomoParty", @"Mihomo Party\mihomo-party.exe" },
+                new[] { "MihomoParty", @"mihomo-party\mihomo-party.exe" },
+                new[] { "ClashNyanpasu", @"Clash Nyanpasu\clash-nyanpasu.exe" },
+                new[] { "FlClash", @"FlClash\FlClash.exe" },
+                new[] { "FlClash", @"Clash for Windows\Clash for Windows.exe" },
+                new[] { "NekoBox", @"Hiddify\Hiddify.exe" },
+                new[] { "NekoBox", @"nekoray\nekoray.exe" },
+                new[] { "NekoBox", @"nekobox\nekobox.exe" }
+            };
+
+            foreach (string root in roots)
+            {
+                if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) continue;
+                foreach (string[] pair in knownRelPaths)
+                {
+                    try
+                    {
+                        string candidate = Path.Combine(root, pair[1]);
+                        if (File.Exists(candidate) && seenPaths.Add(candidate))
+                        {
+                            ProxyClientInfo found = GetClientProfile(pair[0], candidate);
+                            found.Source = "已安装";
+                            results.Add(found);
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            return results;
         }
 
         public static GuardConfig LoadConfig()
         {
+            GuardConfig cfg = new GuardConfig();
             try
             {
                 if (File.Exists(ConfigPath))
                 {
                     string json = File.ReadAllText(ConfigPath, Encoding.UTF8);
                     JavaScriptSerializer ser = new JavaScriptSerializer();
-                    GuardConfig cfg = ser.Deserialize<GuardConfig>(json);
-                    if (cfg != null)
-                    {
-                        if (string.IsNullOrWhiteSpace(cfg.V2rayNPath))
-                            cfg.V2rayNPath = DetectDefaultV2rayNPath();
-                        cfg.ExpectedCountry = NormalizeCountryCode(cfg.ExpectedCountry);
-                        return cfg;
-                    }
+                    GuardConfig loaded = ser.Deserialize<GuardConfig>(json);
+                    if (loaded != null) cfg = loaded;
                 }
             }
             catch { }
-            return new GuardConfig();
+
+            if (string.IsNullOrWhiteSpace(cfg.ProxyClientType)) cfg.ProxyClientType = "v2rayN";
+            if (string.IsNullOrWhiteSpace(cfg.ProxyExePath) && !string.IsNullOrWhiteSpace(cfg.V2rayNPath))
+            {
+                cfg.ProxyExePath = cfg.V2rayNPath;
+                cfg.ProxyClientType = InferClientTypeFromPath(cfg.ProxyExePath);
+            }
+            if (string.IsNullOrWhiteSpace(cfg.ProxyExePath))
+            {
+                List<ProxyClientInfo> detected = DetectInstalledProxyClients();
+                if (detected.Count > 0)
+                {
+                    cfg.ProxyClientType = detected[0].ClientType;
+                    cfg.ProxyExePath = detected[0].ExePath;
+                }
+            }
+            cfg.V2rayNPath = cfg.ProxyExePath;
+            cfg.ExpectedCountry = NormalizeCountryCode(cfg.ExpectedCountry);
+            return cfg;
         }
 
         public static string NormalizeCountryCode(string raw)
@@ -136,6 +334,7 @@ namespace GoogleGPTGuard
         {
             try
             {
+                cfg.V2rayNPath = cfg.ProxyExePath;
                 JavaScriptSerializer ser = new JavaScriptSerializer();
                 File.WriteAllText(ConfigPath, ser.Serialize(cfg), Encoding.UTF8);
             }
@@ -147,14 +346,32 @@ namespace GoogleGPTGuard
             return File.Exists(CampusFlagPath);
         }
 
-        public static bool IsV2rayNRunning()
+        public static bool IsProxyRunning(GuardConfig cfg)
         {
-            return Process.GetProcessesByName("v2rayN").Length > 0;
+            ProxyClientInfo profile = GetClientProfile(cfg.ProxyClientType, cfg.ProxyExePath);
+            if (profile.ProcessNames == null || profile.ProcessNames.Length == 0) return false;
+            try
+            {
+                // Main GUI process is always first
+                if (Process.GetProcessesByName(profile.ProcessNames[0]).Length > 0) return true;
+            }
+            catch { }
+            return false;
         }
 
-        public static bool IsSingBoxRunning()
+        public static bool IsProxyCoreRunning(GuardConfig cfg)
         {
-            return Process.GetProcessesByName("sing-box").Length > 0;
+            ProxyClientInfo profile = GetClientProfile(cfg.ProxyClientType, cfg.ProxyExePath);
+            int hits = 0;
+            foreach (string name in profile.ProcessNames)
+            {
+                try
+                {
+                    if (Process.GetProcessesByName(name).Length > 0) hits++;
+                }
+                catch { }
+            }
+            return hits >= (profile.ProcessNames.Length > 1 ? 2 : 1);
         }
 
         public static List<string> GetRunningWatchedAIApps()
@@ -233,7 +450,17 @@ namespace GoogleGPTGuard
                     };
                     p.ErrorDataReceived += (s, e) =>
                     {
-                        if (!string.IsNullOrEmpty(e.Data) && log != null) log("[ERR] " + e.Data);
+                        if (string.IsNullOrEmpty(e.Data)) return;
+                        string err = e.Data;
+                        // Filter out harmless PowerShell module-loading CLIXML progress noise
+                        if (err.StartsWith("#< CLIXML", StringComparison.OrdinalIgnoreCase) ||
+                            err.IndexOf("<Objs Version=", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            err.IndexOf("</Objs>", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            err.IndexOf("S=\"progress\"", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            return;
+                        }
+                        if (log != null) log("[ERR] " + err);
                     };
                     p.Start();
                     p.BeginOutputReadLine();
@@ -244,11 +471,26 @@ namespace GoogleGPTGuard
             });
         }
 
+        private static string BuildPsStringArray(string[] items)
+        {
+            List<string> quoted = new List<string>();
+            if (items != null)
+            {
+                foreach (string s in items)
+                {
+                    if (!string.IsNullOrWhiteSpace(s))
+                        quoted.Add("'" + s.Replace("'", "''") + "'");
+                }
+            }
+            return "@(" + string.Join(",", quoted.ToArray()) + ")";
+        }
+
         private static string GetCommonPsPrelude()
         {
             string baseDirEsc = BaseDir.Replace("'", "''");
             return @"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Continue'
 $GuardGroup = 'GoogleGPT-FailClosed'
 $BaseDir = '" + baseDirEsc + @"'
@@ -264,6 +506,16 @@ $PublicRemoteAddresses = @(
     '192.169.0.0-223.255.255.255',
     '2000::/3'
 )
+
+function Find-ActiveTunAdapter([string[]]$keywords) {
+    $adapters = @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' })
+    foreach ($kw in $keywords) {
+        $match = $adapters | Where-Object { ($_.Name -like ('*' + $kw + '*')) -or ($_.InterfaceDescription -like ('*' + $kw + '*')) } | Select-Object -First 1
+        if ($match) { return $match }
+    }
+    $virtualTun = $adapters | Where-Object { $_.InterfaceType -eq 53 -and $_.Name -notlike '*Loopback*' } | Select-Object -First 1
+    return $virtualTun
+}
 
 function Get-GuardTargetExes {
     $targets = @{}
@@ -454,37 +706,44 @@ Write-Output '[PASS] 已退出校园网认证模式，完整防护已恢复'
             return RunEmbeddedPowerShellAsync(body, log);
         }
 
-        public static Task<int> StopProxyAsync(Action<string> log)
+        public static Task<int> StopProxyAsync(GuardConfig cfg, Action<string> log)
         {
+            ProxyClientInfo profile = GetClientProfile(cfg.ProxyClientType, cfg.ProxyExePath);
             return Task.Run<int>(() =>
             {
-                if (log != null) log("[INFO] 正在优雅停止 v2rayN / xray / sing-box...");
-                Process[] v2Procs = Process.GetProcessesByName("v2rayN");
-                foreach (Process p in v2Procs)
+                if (log != null) log("[INFO] 正在优雅停止 " + profile.DisplayName + " (" + string.Join(" / ", profile.ProcessNames) + ")...");
+                if (profile.ProcessNames.Length > 0)
                 {
-                    try
+                    Process[] mainProcs = Process.GetProcessesByName(profile.ProcessNames[0]);
+                    foreach (Process p in mainProcs)
                     {
-                        if (p.MainWindowHandle != IntPtr.Zero) p.CloseMainWindow();
-                    }
-                    catch { }
-                }
-
-                if (v2Procs.Length > 0)
-                {
-                    for (int i = 0; i < 10; i++)
-                    {
-                        System.Threading.Thread.Sleep(500);
-                        if (Process.GetProcessesByName("v2rayN").Length == 0 &&
-                            Process.GetProcessesByName("xray").Length == 0 &&
-                            Process.GetProcessesByName("sing-box").Length == 0)
+                        try
                         {
-                            if (log != null) log("[PASS] v2rayN 已优雅退出");
-                            break;
+                            if (p.MainWindowHandle != IntPtr.Zero) p.CloseMainWindow();
+                        }
+                        catch { }
+                    }
+
+                    if (mainProcs.Length > 0)
+                    {
+                        for (int i = 0; i < 10; i++)
+                        {
+                            System.Threading.Thread.Sleep(500);
+                            bool anyLeft = false;
+                            foreach (string pn in profile.ProcessNames)
+                            {
+                                if (Process.GetProcessesByName(pn).Length > 0) { anyLeft = true; break; }
+                            }
+                            if (!anyLeft)
+                            {
+                                if (log != null) log("[PASS] " + profile.DisplayName + " 已优雅退出");
+                                break;
+                            }
                         }
                     }
                 }
 
-                foreach (string name in new[] { "v2rayN", "xray", "sing-box" })
+                foreach (string name in profile.ProcessNames)
                 {
                     foreach (Process p in Process.GetProcessesByName(name))
                     {
@@ -526,66 +785,68 @@ if ($d.Count -gt 0) {
 
             await RefreshFirewallAsync(log, true);
 
-            if (string.IsNullOrWhiteSpace(cfg.V2rayNPath) || !File.Exists(cfg.V2rayNPath))
+            if (string.IsNullOrWhiteSpace(cfg.ProxyExePath) || !File.Exists(cfg.ProxyExePath))
             {
-                string detected = DetectDefaultV2rayNPath();
-                if (!string.IsNullOrWhiteSpace(detected) && File.Exists(detected))
+                List<ProxyClientInfo> detected = DetectInstalledProxyClients();
+                if (detected.Count > 0)
                 {
-                    cfg.V2rayNPath = detected;
+                    cfg.ProxyClientType = detected[0].ClientType;
+                    cfg.ProxyExePath = detected[0].ExePath;
                     SaveConfig(cfg);
-                    if (log != null) log("[INFO] 已自动探测到 v2rayN 路径: " + cfg.V2rayNPath);
+                    if (log != null) log("[INFO] 已自动探测到代理软件 [" + detected[0].DisplayName + "]: " + cfg.ProxyExePath);
                 }
                 else
                 {
-                    if (log != null) log("[FAIL] 找不到 v2rayN.exe，请先点击【⚙ 设置 v2rayN 路径】选择您的 v2rayN.exe");
+                    if (log != null) log("[FAIL] 未找到代理软件，请先点击【🔍 自动探测】或【⚙ 选择程序】指定您的 VPN 客户端");
                     return 1;
                 }
             }
 
-            if (!IsV2rayNRunning())
+            ProxyClientInfo profile = GetClientProfile(cfg.ProxyClientType, cfg.ProxyExePath);
+            if (!IsProxyRunning(cfg))
             {
                 try
                 {
                     ProcessStartInfo psi = new ProcessStartInfo
                     {
-                        FileName = cfg.V2rayNPath,
-                        WorkingDirectory = Path.GetDirectoryName(cfg.V2rayNPath),
+                        FileName = cfg.ProxyExePath,
+                        WorkingDirectory = Path.GetDirectoryName(cfg.ProxyExePath),
                         UseShellExecute = true
                     };
                     Process.Start(psi);
-                    if (log != null) log("[INFO] 已启动 v2rayN，正在等待台湾 TUN 网卡上线...");
+                    if (log != null) log("[INFO] 已启动 " + profile.DisplayName + "，正在等待 TUN 虚拟网卡上线...");
                 }
                 catch (Exception ex)
                 {
-                    if (log != null) log("[FAIL] 启动 v2rayN 失败: " + ex.Message);
+                    if (log != null) log("[FAIL] 启动 " + profile.DisplayName + " 失败: " + ex.Message);
                     return 1;
                 }
             }
             else
             {
-                if (log != null) log("[INFO] v2rayN 已在运行，检查 TUN 状态...");
+                if (log != null) log("[INFO] " + profile.DisplayName + " 已在运行，检查 TUN 状态...");
             }
 
-            string waitTunPs = @"
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+            string waitTunPs = GetCommonPsPrelude() + @"
+$keywords = " + BuildPsStringArray(profile.TunKeywords) + @"
 for ($i = 0; $i -lt 30; $i++) {
-    $if = Get-NetAdapter -Name 'singbox_tun' -ErrorAction SilentlyContinue
-    if ($if -and $if.Status -eq 'Up') {
-        Write-Output ('[PASS] singbox_tun 网卡已上线 (idx=' + $if.ifIndex + ')')
+    $if = Find-ActiveTunAdapter $keywords
+    if ($if) {
+        Write-Output ('[PASS] TUN 网卡已上线: ' + $if.Name + ' (idx=' + $if.ifIndex + ')')
         exit 0
     }
     Start-Sleep -Milliseconds 800
 }
-Write-Output '[WARN] 等待超时：singbox_tun 未变为 Up（请确认 v2rayN 内已开启 TUN 开关）'
+Write-Output '[WARN] 等待超时：未检测到活动的 TUN 虚拟网卡（请确认代理软件内已开启 TUN 模式）'
 exit 1
 ";
             return await RunEmbeddedPowerShellAsync(waitTunPs, log);
         }
 
-        public static async Task<int> EnterCampusModeAsync(Action<string> log)
+        public static async Task<int> EnterCampusModeAsync(GuardConfig cfg, Action<string> log)
         {
             if (log != null) log("[INFO] === 进入校园网认证模式 ===");
-            await StopProxyAsync(log);
+            await StopProxyAsync(cfg, log);
 
             string body = GetCommonPsPrelude() + @"
 $allRules = @(Get-NetFirewallRule -Group $GuardGroup -ErrorAction SilentlyContinue)
@@ -628,7 +889,7 @@ Write-Output '[PASS] 校园网认证模式已就绪！正在打开认证触发�
             try
             {
                 Process.Start("explorer.exe", "http://www.msftconnecttest.com/connecttest.txt");
-                if (log != null) log("[INFO] 已打开认证触发页，登录校园网后请点击【启动台湾代理】自动恢复防护！");
+                if (log != null) log("[INFO] 已打开认证触发页，登录校园网后请点击【启动代理】自动恢复防护！");
             }
             catch (Exception ex)
             {
@@ -676,16 +937,21 @@ Write-Output '[PASS] 整套防火墙与 DNS 防护已彻底撤销'
         public static async Task<HealthStatus> RunHealthCheckAsync(GuardConfig cfg, Action<string> log)
         {
             string expectedCountry = NormalizeCountryCode(cfg != null ? cfg.ExpectedCountry : "TW");
+            ProxyClientInfo profile = GetClientProfile(cfg != null ? cfg.ProxyClientType : "v2rayN", cfg != null ? cfg.ProxyExePath : "");
             HealthStatus st = new HealthStatus
             {
                 EgressIp = "未知",
                 EgressCountry = "--",
                 EgressCity = "",
-                EgressMatched = false
+                EgressMatched = false,
+                TunName = ""
             };
 
             string body = GetCommonPsPrelude() + @"
 $expected = '" + expectedCountry.Replace("'", "''") + @"'
+$procNames = " + BuildPsStringArray(profile.ProcessNames) + @"
+$tunKeywords = " + BuildPsStringArray(profile.TunKeywords) + @"
+$clientDisplay = '" + profile.DisplayName.Replace("'", "''") + @"'
 $pass = 0; $warn = 0; $fail = 0
 function P($m){ $script:pass++; Write-Output ('[PASS] ' + $m) }
 function W($m){ $script:warn++; Write-Output ('[WARN] ' + $m) }
@@ -715,22 +981,26 @@ try {
     F ('无法连接 ipinfo.io: ' + $_.Exception.Message)
 }
 
-$procs = @(Get-Process v2rayN,xray,sing-box -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ProcessName -Unique)
-if (($procs -contains 'v2rayN') -and ($procs -contains 'xray') -and ($procs -contains 'sing-box')) {
+$running = @()
+foreach ($pn in $procNames) {
+    if (Get-Process -Name $pn -ErrorAction SilentlyContinue) { $running += $pn }
+}
+$running = @($running | Select-Object -Unique)
+if ($running.Count -gt 0) {
     Write-Output '@@PROXY=1'
-    P ('代理进程齐全: ' + ($procs -join ', '))
+    P ('代理进程运行中 [' + $clientDisplay + ']: ' + ($running -join ', '))
 } else {
     Write-Output '@@PROXY=0'
-    F ('代理进程不全，当前: ' + $(if($procs.Count -gt 0){$procs -join ', '}else{'无'}))
+    F ('未检测到 ' + $clientDisplay + ' 相关进程')
 }
 
-$tun = Get-NetAdapter -Name 'singbox_tun' -ErrorAction SilentlyContinue
-if ($tun -and $tun.Status -eq 'Up') {
-    Write-Output '@@TUN=1'
-    P ('TUN 网卡 singbox_tun 正常 (Up, idx=' + $tun.ifIndex + ')')
+$tun = Find-ActiveTunAdapter $tunKeywords
+if ($tun) {
+    Write-Output ('@@TUN=1|NAME=' + $tun.Name)
+    P ('TUN 虚拟网卡正常: ' + $tun.Name + ' (Up, idx=' + $tun.ifIndex + ')')
 } else {
-    Write-Output '@@TUN=0'
-    F ('TUN 网卡 singbox_tun 未上线 (' + $(if($tun){$tun.Status}else{'缺失'}) + ')')
+    Write-Output '@@TUN=0|NAME='
+    F ('未检测到活动的 TUN 虚拟网卡（请确认 ' + $clientDisplay + ' 已开启 TUN 模式）')
 }
 
 $rules = @(Get-NetFirewallRule -Group $GuardGroup -ErrorAction SilentlyContinue)
@@ -807,7 +1077,15 @@ Write-Output ('--- 体检汇总：PASS=' + $pass + '  WARN=' + $warn + '  FAIL='
                     else if (line == "@@MATCH=1") st.EgressMatched = true;
                     else if (line == "@@MATCH=0") st.EgressMatched = false;
                     else if (line == "@@PROXY=1") st.ProxyRunning = true;
-                    else if (line == "@@TUN=1") st.TunUp = true;
+                    else if (line.StartsWith("@@TUN="))
+                    {
+                        Match m = Regex.Match(line, @"@@TUN=(\d+)\|NAME=(.*)");
+                        if (m.Success)
+                        {
+                            st.TunUp = (m.Groups[1].Value == "1");
+                            st.TunName = m.Groups[2].Value;
+                        }
+                    }
                     else if (line == "@@CAMPUS=1") st.CampusMode = true;
                     else if (line.StartsWith("@@RULES="))
                     {
@@ -845,6 +1123,7 @@ Write-Output ('--- 体检汇总：PASS=' + $pass + '  WARN=' + $warn + '  FAIL='
                 string escExe = exePath.Replace("'", "''");
                 ps = @"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$ProgressPreference = 'SilentlyContinue'
 $action = New-ScheduledTaskAction -Execute '" + escExe + @"' -Argument '--minimized'
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
@@ -857,6 +1136,7 @@ Write-Output '[PASS] 已开启开机免 UAC 静默自启到右下角托盘'
             {
                 ps = @"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$ProgressPreference = 'SilentlyContinue'
 Unregister-ScheduledTask -TaskName '" + ScheduledTaskName + @"' -Confirm:$false -ErrorAction SilentlyContinue
 Write-Output '[INFO] 已关闭开机自启计划任务'
 ";
