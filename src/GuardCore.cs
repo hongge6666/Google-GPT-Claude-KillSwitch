@@ -596,6 +596,43 @@ function Set-GuardDnsBaseline {
         }
     }
 }
+
+function Set-BrowserWebRtcPolicy {
+    $policyPaths = @(
+        'HKLM:\SOFTWARE\Policies\Google\Chrome',
+        'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
+    )
+    $ok = 0
+    foreach ($pp in $policyPaths) {
+        try {
+            if (-not (Test-Path -LiteralPath $pp)) {
+                New-Item -Path $pp -Force -ErrorAction Stop | Out-Null
+            }
+            Set-ItemProperty -LiteralPath $pp -Name 'WebRtcIPHandling' -Value 'disable_non_proxied_udp' -Type String -ErrorAction Stop
+            $ok++
+        } catch {
+            Write-Output ('[WARN] 设置 WebRTC 策略失败 [' + $pp + ']: ' + $_.Exception.Message)
+        }
+    }
+    if ($ok -eq $policyPaths.Count) {
+        Write-Output '[PASS] 已启用 Chrome / Edge WebRTC 防泄露策略 (disable_non_proxied_udp)'
+    }
+}
+
+function Remove-BrowserWebRtcPolicy {
+    $policyPaths = @(
+        'HKLM:\SOFTWARE\Policies\Google\Chrome',
+        'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
+    )
+    foreach ($pp in $policyPaths) {
+        try {
+            if (Test-Path -LiteralPath $pp) {
+                Remove-ItemProperty -LiteralPath $pp -Name 'WebRtcIPHandling' -ErrorAction SilentlyContinue
+            }
+        } catch {}
+    }
+    Write-Output '[PASS] 已清除 Chrome / Edge WebRTC 防泄露策略'
+}
 ";
         }
 
@@ -623,6 +660,11 @@ if ($syncOnly) {
     $missingExes = @($expectedExes | Where-Object { -not $coveredExes.ContainsKey($_.ToLowerInvariant()) })
     $missingPkgs = @($expectedPkgs | Where-Object { -not $coveredPkgs.ContainsKey($_.Sid.ToLowerInvariant()) })
     if ($rules.Count -gt 0 -and $missingExes.Count -eq 0 -and $missingPkgs.Count -eq 0) {
+        $cRtc = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Name 'WebRtcIPHandling' -ErrorAction SilentlyContinue).WebRtcIPHandling
+        $eRtc = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name 'WebRtcIPHandling' -ErrorAction SilentlyContinue).WebRtcIPHandling
+        if ($cRtc -ne 'disable_non_proxied_udp' -or $eRtc -ne 'disable_non_proxied_udp') {
+            Set-BrowserWebRtcPolicy
+        }
         Write-Output ('[PASS] 防火墙规则已是最新（共 ' + $rules.Count + ' 条，0 漏网），无需重建')
         exit 0
     }
@@ -652,6 +694,7 @@ if ($old.Count -gt 0) {
 }
 
 Set-GuardDnsBaseline
+Set-BrowserWebRtcPolicy
 
 $n = 0; $ok = 0; $fail = 0
 foreach ($p in $expectedExes) {
@@ -928,6 +971,7 @@ if (Test-Path -LiteralPath $StatePath) {
     }
 }
 if (Test-Path -LiteralPath $CampusFlagPath) { Remove-Item -LiteralPath $CampusFlagPath -Force -ErrorAction SilentlyContinue }
+Remove-BrowserWebRtcPolicy
 & ipconfig /flushdns | Out-Null
 Write-Output '[PASS] 整套防火墙与 DNS 防护已彻底撤销'
 ";
@@ -1056,6 +1100,14 @@ foreach ($a in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-
 $inet = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
 if ($inet -and $inet.ProxyEnable -eq 0) { P '系统代理已关闭（纯净 TUN 模式）' }
 else { W ('系统代理处于开启状态: ' + $inet.ProxyServer) }
+
+$cRtc = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Name 'WebRtcIPHandling' -ErrorAction SilentlyContinue).WebRtcIPHandling
+$eRtc = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name 'WebRtcIPHandling' -ErrorAction SilentlyContinue).WebRtcIPHandling
+if ($cRtc -eq 'disable_non_proxied_udp' -and $eRtc -eq 'disable_non_proxied_udp') {
+    P '浏览器 WebRTC 防泄露已开启 (Chrome/Edge: disable_non_proxied_udp)'
+} else {
+    W '浏览器 WebRTC 防泄露未开启（请点击【刷新防火墙规则】一键修复）'
+}
 
 Write-Output ('@@SUMMARY=' + $pass + '|' + $warn + '|' + $fail)
 Write-Output ('--- 体检汇总：PASS=' + $pass + '  WARN=' + $warn + '  FAIL=' + $fail + ' ---')

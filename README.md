@@ -1,6 +1,6 @@
 # Google-GPT-Claude-KillSwitch
 
-一个 **~113 KB 单文件、零第三方依赖** 的 Windows 原生系统托盘守护工具（`GoogleGPTGuard.exe`），支持 **v2rayN / Clash Verge / Mihomo Party / Clash Nyanpasu / FlClash / NekoBox / Hiddify / 自定义代理软件** 一键自动探测与切换，为 **Claude / ChatGPT / Codex / Gemini / Google Drive / Antigravity / Chrome / Edge** 提供系统防火墙级别的 **Fail-Closed（故障即断网）断线保护**、**防静默升级脱保**、**校园网一键认证防死锁** 与 **AI 软件启动自动联动**。
+一个 **~117 KB 单文件、零第三方依赖** 的 Windows 原生系统托盘守护工具（`GoogleGPTGuard.exe`），支持 **v2rayN / Clash Verge / Mihomo Party / Clash Nyanpasu / FlClash / NekoBox / Hiddify / 自定义代理软件** 一键自动探测与切换，为 **Claude / ChatGPT / Codex / Gemini / Google Drive / Antigravity / Chrome / Edge** 提供系统防火墙级别的 **Fail-Closed（故障即断网）断线保护**、**防静默升级脱保**、**校园网一键认证防死锁** 与 **AI 软件启动自动联动**。
 
 ---
 
@@ -41,6 +41,7 @@ Chrome / Edge / Google Drive / Gemini / Antigravity / ChatGPT / Codex / Claude
 | :--- | :--- |
 | **多代理软件 & 自动探测** | 内置 `v2rayN`、`Clash Verge`、`Mihomo Party`、`Clash Nyanpasu`、`FlClash / CFW`、`NekoBox / Hiddify` 及 `自定义程序`；点 **「🔍 自动探测」** 一键扫描本机运行中或常见安装目录里的 VPN 客户端，自动识别进程与 TUN 网卡。 |
 | **Fail-Closed 公网拦截** | 仅拦截 `Wired / Wireless / RemoteAccess` 物理接口的公网 IPv4 / IPv6 流量；自动放行回环、TUN 与局域网私网段（路由器后台不受影响）。 |
+| **浏览器 WebRTC 防泄露** | 自动为 Chrome / Edge 写入官方策略 `WebRtcIPHandling = disable_non_proxied_udp`，阻止非代理 UDP 直连与真实/内网 IP 枚举（无痕模式同样生效），撤销防护时自动清理。 |
 | **防静默升级脱保** | 每次启动代理前自动增量检测目标目录有没有新版本 exe；对商店版 **OpenAI.Codex / Runtime** 与 **Claude 桌面版**额外启用 MSIX **AppContainer 包级（`-Package`）拦截**，升级版本号也不脱保。 |
 | **自由切换预期出口地区** | 界面下拉框内置 `TW / US / JP / SG / GB / DE / KR / ANY(任意海外非CN)`，也支持手动输入任意国家码，体检按你选的地区亮绿灯。 |
 | **校园网一键认证模式** | 自动停代理 + 清系统代理/PAC + 仅临时放行 Chrome/Edge（其余 AI/云盘/Claude 规则保持锁死）+ DNS 切回 DHCP + 降权打开认证探测页。登完点“启动代理”自动恢复完整防护。 |
@@ -56,7 +57,7 @@ Chrome / Edge / Google Drive / Gemini / Antigravity / ChatGPT / Codex / Claude
 ### 方式 A：直接下载使用（推荐新手）
 
 1. 在本仓库根目录点击 [`GoogleGPTGuard.exe`](https://github.com/hongge6666/Google-GPT-Claude-KillSwitch/blob/main/GoogleGPTGuard.exe) 下载。
-   - **SHA256 校验值**：`2FF2D7FD309FFCAAB031972DE1930101F3D55692469315919A884E7F041B9674`
+   - **SHA256 校验值**：`399592F128626997A6FCCC81B23ABC319AA5A2FCB89E7F5B837FCADD4CED0948`
 2. 放到任意文件夹，双击运行（内嵌管理员清单，打开时点一次“是”）。
 3. 程序会自动探测正在运行或常见目录里的代理软件（v2rayN / Clash Verge / Mihomo Party 等）；也可以手动点击 **「🔍 自动探测」** 或 **「⚙ 选择程序」** 切换。
 4. 首次使用点击一次 **「🔄 刷新防火墙规则（含 Claude）」**，再点 **「🩺 一键红绿灯体检」** 即可。
